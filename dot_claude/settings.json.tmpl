@@ -1,3 +1,16 @@
+{{/*
+  autoMode names production buckets, internal hosts and paths to secrets, so it
+  is committed encrypted (.chezmoitemplates/claude-automode.json.asc) and only
+  decrypted here. The guard matters on a fresh machine: gpg arrives with
+  run_once_before_30, and the private key is imported by hand after that, so an
+  early apply has neither. Rather than fail, we leave autoMode out and pick it
+  up on the next apply. `sh -c` is used so a missing key exits 0 and `output`
+  does not abort the template.
+*/ -}}
+{{- $canDecrypt := false -}}
+{{- if and .isWork (lookPath "gpg") -}}
+{{-   $canDecrypt = eq (output "sh" "-c" "gpg --list-secret-keys CAE316A66BC962AF >/dev/null 2>&1 && printf yes || printf no") "yes" -}}
+{{- end -}}
 {
   "alwaysThinkingEnabled": true,
   "model": "opus",
@@ -276,6 +289,8 @@
       }
     ]
   }
-  ,"autoMode": {{ decrypt (include ".chezmoitemplates/claude-automode.json.asc") | trim | indent 2 | trim }}
+{{- if $canDecrypt }}
+  ,"autoMode": {{ decrypt (include ".chezmoitemplates/claude-automode.json.asc") | trim }}
+{{- end }}
 {{- end }}
 }

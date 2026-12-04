@@ -4,3 +4,5 @@ Library/LaunchAgents/com.{{ .chezmoi.username }}.daily-standup.plist
 .local/bin/run-daily-standup.sh
 Code/gh-notif-prune
 {{ end }}
+
+README.md
