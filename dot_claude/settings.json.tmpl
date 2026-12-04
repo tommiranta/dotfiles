@@ -1,4 +1,6 @@
 {
+  "alwaysThinkingEnabled": true,
+  "model": "opus",
   "permissions": {
     "allow": [
       "Read",
@@ -86,12 +88,8 @@
       "Bash(jq *)",
       "Bash(yq *)",
       "Bash(bat *)",
-      "Bash(python3 --version *)",
       "Bash(python3 --version)",
-      "Bash(python3 -V *)",
       "Bash(python3 -V)",
-      "Bash(python3 -c *)",
-      "Bash(python3 *)",
       "Bash(uv --version *)",
       "Bash(uv --version)",
       "Bash(uv python list *)",
@@ -218,6 +216,7 @@
       "Bash(ls && *)",
       "Bash(ls * && *)"
     ],
+    "defaultMode": "auto",
     "deny": [
       "Bash(sudo *)",
       "Bash(su *)",
@@ -245,21 +244,38 @@
       "Bash(cat ~/.aws/credentials*)",
       "Bash(cat ~/.netrc*)",
       "Bash(cat */.env*)"
-    ],
-    "defaultMode": "auto"
+    ]
+  },
+  "skipAutoPermissionPrompt": true,
+  "tui": "fullscreen"
+{{- if .isWork }},
+  "enabledPlugins": {
+    "data-engineering-team@agent-plugins": true,
+    "n8n@agent-plugins": true,
+    "pull-requests@agent-plugins": true
   },
   "extraKnownMarketplaces": {
     "agent-plugins": {
       "source": {
-        "source": "github",
-        "repo": "dft-main/agent-plugins"
+        "repo": "dft-main/agent-plugins",
+        "source": "github"
       }
     }
   },
-  "alwaysThinkingEnabled": true,
-  "tui": "fullscreen",
-  "skipAutoPermissionPrompt": true,
-  "enabledPlugins": {
-    "platform-data-team@agent-plugins": true
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "bash '/Users/tranta/.claude/hooks/herdr-agent-state.sh' session",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "^(startup|resume|clear|compact|fork)$"
+      }
+    ]
   }
+  ,"autoMode": {{ decrypt (include ".chezmoitemplates/claude-automode.json.asc") | trim | indent 2 | trim }}
+{{- end }}
 }

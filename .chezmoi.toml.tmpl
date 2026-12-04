@@ -1,3 +1,14 @@
 {{- $isWork := promptBoolOnce . "isWork" "Is this a work machine" -}}
+# This repo is public, so anything work-specific that would be sensitive in the
+# open goes through chezmoi's encryption rather than into the source plainly.
+# Only .chezmoitemplates/claude-automode.json.asc uses it today, and only the
+# work branch of dot_claude/settings.json.tmpl decrypts it, so a personal
+# machine never needs this key.
+encryption = "gpg"
+
+[gpg]
+  recipient = "CAE316A66BC962AF"
+  args = ["--armor", "--trust-model", "always"]
+
 [data]
   isWork = {{ $isWork }}
