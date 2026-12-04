@@ -19,9 +19,12 @@ bashcompinit
 # aliases
 alias curl='noglob curl'
 
-# ruby
-source $(brew --prefix)/opt/chruby/share/chruby/chruby.sh
-source $(brew --prefix)/opt/chruby/share/chruby/auto.sh
+# runtimes: ruby, node, python and friends. Replaces chruby, whose auto.sh
+# hooked chpwd on .ruby-version; mise hooks chpwd too, so running both raced on
+# every cd. mise also reads mise.toml, which is how our repos pin.
+# Guarded because run_once_30 is what installs mise, and this file is sourced
+# before that on a fresh machine.
+command -v mise >/dev/null && eval "$(mise activate zsh)"
 
 # tenv
 export TENV_AUTO_INSTALL=true

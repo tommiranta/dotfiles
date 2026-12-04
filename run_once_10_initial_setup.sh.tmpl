@@ -1,5 +1,6 @@
 {{- if eq .chezmoi.os "darwin" -}}
 #!/bin/bash
+set -euo pipefail
 
 if [[ $(command -v brew) == "" ]]; then
   echo "Installing brew"
@@ -7,7 +8,7 @@ if [[ $(command -v brew) == "" ]]; then
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
   echo >>$HOME/.zprofile
-  echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >>$HOME/.zprofileZ
+  echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >>$HOME/.zprofile
   eval "$(/opt/homebrew/bin/brew shellenv)"
 else
   echo "Updating brew"
@@ -19,7 +20,8 @@ if [[ -d $HOME/.oh-my-zsh/.git ]]; then
   echo "Skipping omz"
 else
   echo "Installing omz"
-  install oh-my-zsh, requires temporary deletion of config from dotfile
+  # Installing oh-my-zsh requires temporarily deleting the config this repo
+  # manages, because the installer refuses to run over an existing directory.
   rm -rf $HOME/.oh-my-zsh
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/robbyrussell/oh-my-zsh/master/tools/install.sh)"
   chezmoi apply $HOME/.oh-my-zsh --force
