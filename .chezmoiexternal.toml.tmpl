@@ -1,4 +1,12 @@
-{{ if .isWork -}}
+{{/*
+  Gated on the work SSH key, not just isWork. The URL is a df-github one, so
+  without ~/.ssh/dealfront_ghe the clone fails and takes the whole apply with
+  it, which is exactly the state a freshly bootstrapped work machine is in:
+  that key is imported by hand and chezmoi does not manage it. Declaring no
+  external until the key lands lets the first apply finish, and the next one
+  picks the repo up.
+*/ -}}
+{{ if and .isWork (stat (joinPath .chezmoi.homeDir ".ssh" "dealfront_ghe")) -}}
 # Cloned only if missing. No refreshPeriod, so apply never pulls over local edits.
 [{{ joinPath "Code" "gh-notif-prune" | quote }}]
   type = "git-repo"

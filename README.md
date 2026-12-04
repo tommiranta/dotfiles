@@ -26,27 +26,36 @@ The `before` in those names is load-bearing. chezmoi applies targets in alphabet
 order, and `.claude/settings.json` sorts ahead of `10_initial_setup.sh`, so without it
 the settings file renders before Homebrew exists.
 
-### Work machines: the GPG step
+### Work machines: the two keys
 
-`.claude/settings.json` carries an `autoMode` block naming production buckets, internal
-hosts and paths to files holding secrets. This repo is public, so that block is committed
-encrypted in `.chezmoitemplates/claude-automode.json.asc` and decrypted at apply time with
-GPG key `CAE316A66BC962AF`.
-
-A fresh machine has no private key, and nothing can safely install one for you. So:
+Two things are imported by hand after the bootstrap, because neither can be scripted
+safely. Nothing fails while they are missing: the pieces that need them are simply left
+out, and the next `chezmoi apply` picks them up.
 
 ```sh
-# after the bootstrap above, on a work machine only
-gpg --import <your-secret-key>     # from 1Password
-chezmoi apply                      # autoMode appears
+# work machines only, after the bootstrap above
+gpg --import <secret key>                 # from 1Password
+cp <work ssh key> ~/.ssh/dealfront_ghe    # from 1Password
+chmod 600 ~/.ssh/dealfront_ghe
+chezmoi apply                             # autoMode and gh-notif-prune appear
 ```
 
-Until the key is imported, the template leaves `autoMode` out rather than failing, and the
-next `chezmoi apply` picks it up. Verified for all four states: work with the key, work
-with gpg but no key, work with no gpg at all, and personal. Each renders valid JSON.
+**The GPG key** decrypts the `autoMode` block in `.claude/settings.json`, which names
+production buckets, internal hosts and paths to files holding secrets. This repo is
+public, so that block is committed encrypted in
+`.chezmoitemplates/claude-automode.json.asc` and decrypted at apply time with key
+`CAE316A66BC962AF`. The template checks for gpg and for the key in the keyring, and omits
+`autoMode` when either is absent. Verified for all four states, each rendering valid JSON:
+work with the key, work with gpg but an empty keyring, work with no gpg at all, and
+personal.
 
-A personal machine never decrypts anything, because Go templates do not evaluate an
-untaken branch. It needs no GPG key.
+**The work SSH key** reaches df-github. `.chezmoiexternal.toml.tmpl` is gated on
+`~/.ssh/dealfront_ghe` existing rather than on `isWork` alone, so a machine without it
+declares no external and the apply finishes instead of dying on a clone it cannot
+authenticate.
+
+A personal machine needs neither. Go templates do not evaluate an untaken branch, so the
+decrypt never runs there.
 
 ## What `isWork` changes
 
@@ -63,11 +72,16 @@ untaken branch. It needs no GPG key.
 is committed in full and this repo is public.
 
 **Editing a `run_once_` script makes it run again.** They are keyed on the SHA256 of their
-contents, so any change re-runs them on the next apply.
+contents, so any change re-runs them on the next apply. That includes the Brewfile, kitty,
+tpm, uv and claude-code installers in `run_once_before_30`.
 
-**`.chezmoiexternal.toml.tmpl` clones from df-github on work machines.** That needs
-`~/.ssh/dealfront_ghe` loaded, so it fails on a fresh machine until the work SSH key is in
-place.
+**`run_once_before_10` deletes `~/.oh-my-zsh` before installing it.** Only when
+`.oh-my-zsh/.git` is absent, so a working install is never touched, but it is the one
+destructive line in the bootstrap.
+
+**Nothing re-applies files mid-bootstrap.** The before-scripts return, then chezmoi writes
+every managed file. The oh-my-zsh installer runs with `--keep-zshrc` so it does not write
+a `.zshrc` that chezmoi is about to overwrite anyway.
 
 ## Day to day
 

@@ -7,8 +7,8 @@ if [[ $(command -v brew) == "" ]]; then
   # Install Homebrew
   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
-  echo >>$HOME/.zprofile
-  echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >>$HOME/.zprofile
+  echo >>"$HOME/.zprofile"
+  echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >>"$HOME/.zprofile"
   eval "$(/opt/homebrew/bin/brew shellenv)"
 else
   echo "Updating brew"
@@ -20,11 +20,20 @@ if [[ -d $HOME/.oh-my-zsh/.git ]]; then
   echo "Skipping omz"
 else
   echo "Installing omz"
-  # Installing oh-my-zsh requires temporarily deleting the config this repo
-  # manages, because the installer refuses to run over an existing directory.
-  rm -rf $HOME/.oh-my-zsh
-  sh -c "$(curl -fsSL https://raw.githubusercontent.com/robbyrussell/oh-my-zsh/master/tools/install.sh)"
-  chezmoi apply $HOME/.oh-my-zsh --force
+  # The installer refuses to run over an existing directory, so clear whatever
+  # is there first. Reached only when .oh-my-zsh/.git is absent, so this never
+  # removes a working install.
+  rm -rf "$HOME/.oh-my-zsh"
+  # --unattended skips the chsh prompt and does not start a nested zsh, both of
+  # which would stall an otherwise unattended bootstrap. --keep-zshrc stops the
+  # installer writing its own .zshrc and a .pre-oh-my-zsh backup beside it;
+  # chezmoi owns that file and writes it as soon as this script returns.
+  sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended --keep-zshrc
 fi
+
+# No `chezmoi apply` here. This is a run_once_before_ script, so chezmoi writes
+# every managed file, .oh-my-zsh/custom/custom.zsh and .zshrc included, as soon
+# as it returns. A nested apply mid-bootstrap would only race with that, and
+# would overwrite the .zshrc the installer just wrote before chezmoi gets to it.
 
 {{ end -}}
