@@ -71,6 +71,14 @@ decrypt never runs there.
 **`private_` is not secret.** It means `chmod 600` on the applied file. `private_dot_ssh/config`
 is committed in full and this repo is public.
 
+**chezmoi and herdr both write `.claude/settings.json`.** herdr owns
+`~/.claude/hooks/herdr-agent-state.sh` and registers it in the settings file; chezmoi owns
+the settings file itself. They agree today, because the `hooks` block here reproduces what
+herdr registers, gated on that script existing rather than on `isWork` so a personal
+machine running herdr keeps it too. If herdr changes its registration in a future
+integration version, chezmoi will revert it on the next apply. The fix then is to copy
+herdr's new block into `dot_claude/settings.json.tmpl`, not to stop managing the file.
+
 **Editing a `run_once_` script makes it run again.** They are keyed on the SHA256 of their
 contents, so any change re-runs them on the next apply. That is cheap by design: `brew
 bundle` runs with `--no-upgrade`, and kitty, tpm, uv and claude-code are each guarded on

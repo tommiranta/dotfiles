@@ -3,6 +3,8 @@ Library/LaunchAgents/com.{{ .chezmoi.username }}.gh-notif-prune.plist
 Library/LaunchAgents/com.{{ .chezmoi.username }}.daily-standup.plist
 .local/bin/run-daily-standup.sh
 Code/gh-notif-prune
+.claude/skills/linear
+.claude/skills/marimo
 {{ end }}
 
 README.md
