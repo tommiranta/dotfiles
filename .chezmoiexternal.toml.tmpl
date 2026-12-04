@@ -7,8 +7,15 @@
   picks the repo up.
 */ -}}
 {{ if and .isWork (stat (joinPath .chezmoi.homeDir ".ssh" "dealfront_ghe")) -}}
-# Cloned only if missing. No refreshPeriod, so apply never pulls over local edits.
+# Cloned when missing, never pulled after. The old comment here claimed the
+# second half came free from omitting refreshPeriod; it does not. chezmoi pulls
+# a git-repo external on every apply, which breaks the moment you are sitting on
+# a feature branch whose upstream was deleted after merging: git refuses the
+# pull and the apply exits non-zero. That happened on this machine. A
+# refreshPeriod long enough never to elapse makes the claim true. This is a
+# working checkout rather than a managed file, so update it with git.
 [{{ joinPath "Code" "gh-notif-prune" | quote }}]
   type = "git-repo"
+  refreshPeriod = "876000h"
   url = "git@df-github:vaidas-jablonskis_dft/gh-notif-prune.git"
 {{ end -}}
