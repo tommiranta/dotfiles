@@ -72,8 +72,14 @@ decrypt never runs there.
 is committed in full and this repo is public.
 
 **Editing a `run_once_` script makes it run again.** They are keyed on the SHA256 of their
-contents, so any change re-runs them on the next apply. That includes the Brewfile, kitty,
-tpm, uv and claude-code installers in `run_once_before_30`.
+contents, so any change re-runs them on the next apply. That is cheap by design: `brew
+bundle` runs with `--no-upgrade`, and kitty, tpm, uv and claude-code are each guarded on
+already being present, so a re-run installs only what is genuinely missing.
+
+**Nothing here upgrades anything.** `brew bundle` would upgrade outdated dependencies by
+default, which on a re-run would mean upgrading node under the global npm packages
+claude-code is one of. Upgrading is a deliberate `brew upgrade`, not a side effect of
+editing the package list.
 
 **`run_once_before_10` deletes `~/.oh-my-zsh` before installing it.** Only when
 `.oh-my-zsh/.git` is absent, so a working install is never touched, but it is the one

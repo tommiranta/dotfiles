@@ -6,7 +6,12 @@
 # skipped. Keep set -e here: a failure in this script has to stop the run.
 set -euo pipefail
 
-brew bundle --file=/dev/stdin <<EOF
+# --no-upgrade because brew bundle upgrades outdated dependencies by default,
+# and this script re-runs whenever its contents change. Without it, editing the
+# package list silently upgrades everything already installed, node included,
+# which relinks the global npm packages that claude-code is one of. Upgrading
+# stays a deliberate `brew upgrade`.
+brew bundle --no-upgrade --file=/dev/stdin <<EOF
 brew "automake"
 brew "bat"
 brew "bison"
@@ -78,7 +83,14 @@ cask "raspberry-pi-imager"
 {{ end }}
 EOF
 
-curl -L https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin
+# Guarded like tpm below, so a re-run of this script is cheap and does not
+# reinstall over a working tool. A fresh machine still gets all three.
+if [[ -d /Applications/kitty.app || -d $HOME/.local/kitty.app ]]; then
+  echo "Skipping kitty"
+else
+  echo "Installing kitty"
+  curl -L https://sw.kovidgoyal.net/kitty/installer.sh | sh /dev/stdin
+fi
 
 if [[ -d $HOME/.tmux/plugins/tpm/.git ]]; then
   echo "Skipping tpm"
@@ -88,7 +100,20 @@ else
   tmux source ~/.tmux.conf
 fi
 
-curl -LsSf https://astral.sh/uv/install.sh | sh
-npm install -g @anthropic-ai/claude-code
+if command -v uv >/dev/null; then
+  echo "Skipping uv"
+else
+  echo "Installing uv"
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+fi
+
+# Claude Code updates itself, so reinstalling it here would only fight that,
+# and on a re-run it would swap the binary under a session already using it.
+if command -v claude >/dev/null; then
+  echo "Skipping claude-code"
+else
+  echo "Installing claude-code"
+  npm install -g @anthropic-ai/claude-code
+fi
 
 {{ end -}}
