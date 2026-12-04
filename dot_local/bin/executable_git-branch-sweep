@@ -1,0 +1,161 @@
+#!/bin/bash
+# Sweep local branches whose work is already safe elsewhere.
+#
+#   ./git-branch-sweep.sh                     dry run over every repo it finds
+#   ./git-branch-sweep.sh --apply
+#   ./git-branch-sweep.sh --repo titanium --repo ~/src/thing
+#   ./git-branch-sweep.sh --root ~/src
+#   ./git-branch-sweep.sh --apply --remote    also delete the matching fork branches
+#
+# Roots default to whichever of ~/Code ~/src ~/Projects ~/dev ~/git exist, or
+# set GIT_SWEEP_ROOTS to a colon-separated list. No org or host is assumed: the
+# upstream slug comes from the remote URL, so this works on a repo you own
+# outright as well as on a fork of someone else's.
+#
+# A branch is deleted only when one of these holds:
+#   * its PR is MERGED or CLOSED, or
+#   * it has no PR and every one of its commits exists on some remote.
+# Anything with an open PR, with commits that exist on no remote, or checked out
+# in a worktree is kept and listed.
+#
+# `git branch -D` rather than -d is deliberate: squash-merged branches are not
+# ancestors of the default branch, so -d refuses them. The classification above
+# is what makes -D safe, not git's own reachability check.
+
+set -uo pipefail
+
+APPLY=0
+REMOTE=0
+REPOS=()
+ROOTS=()
+
+# Remotes are classified by role, never by name, and nothing here assumes a
+# particular org. FORK_OWNER is your GitHub login; a remote owned by you is the
+# fork, any other is upstream. On a repo you own outright there is no split and
+# origin plays both parts, which is the ordinary case on a personal machine.
+FORK_OWNER="${FORK_OWNER:-$(gh api user -q .login 2>/dev/null)}"
+
+slug_of() {  # git remote URL -> owner/name
+  printf '%s' "$1" | sed -E 's#\.git$##; s#^.*[:/]([^/:]+/[^/]+)$#\1#'
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --apply)  APPLY=1; shift ;;
+    --remote) REMOTE=1; shift ;;
+    --repo)   REPOS+=("$2"); shift 2 ;;
+    --root)   ROOTS+=("$2"); shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+# Roots: --root wins, else $GIT_SWEEP_ROOTS (colon-separated), else whichever of
+# the usual suspects exist. REPOS ends up holding full paths.
+if [ ${#ROOTS[@]} -eq 0 ]; then
+  if [ -n "${GIT_SWEEP_ROOTS:-}" ]; then
+    IFS=: read -r -a ROOTS <<<"$GIT_SWEEP_ROOTS"
+  else
+    for d in "$HOME/Code" "$HOME/src" "$HOME/Projects" "$HOME/dev" "$HOME/git"; do
+      [ -d "$d" ] && ROOTS+=("$d")
+    done
+  fi
+fi
+
+if [ ${#REPOS[@]} -eq 0 ]; then
+  for root in "${ROOTS[@]:-}"; do
+    [ -n "$root" ] || continue
+    for d in "$root"/*; do [ -d "$d/.git" ] && REPOS+=("$d"); done
+  done
+else                                           # --repo takes a name or a path
+  expanded=()
+  for r in "${REPOS[@]}"; do
+    if [ -d "$r/.git" ]; then expanded+=("$r"); continue; fi
+    for root in "${ROOTS[@]:-}"; do [ -d "$root/$r/.git" ] && expanded+=("$root/$r"); done
+  done
+  REPOS=("${expanded[@]:-}")
+fi
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+tot_del=0; tot_keep=0; tot_risk=0
+
+for repo in "${REPOS[@]:-}"; do
+  [ -n "$repo" ] && [ -d "$repo/.git" ] || continue
+  name=$(basename "$repo")
+
+  # remotes by role, never by name, and no hardcoded org
+  fork=""; up=""; slug=""
+  for r in $(git -C "$repo" remote 2>/dev/null); do
+    url=$(git -C "$repo" remote get-url "$r" 2>/dev/null)
+    s=$(slug_of "$url")
+    if [ -n "$FORK_OWNER" ] && [ "${s%%/*}" = "$FORK_OWNER" ]; then
+      fork="$r"
+    else
+      up="$r"; slug="$s"
+    fi
+  done
+  # a repo you own outright: origin is both sides, and its own PRs are the record
+  if [ -z "$up" ] && [ -n "$fork" ]; then
+    up="$fork"
+    slug=$(slug_of "$(git -C "$repo" remote get-url "$fork" 2>/dev/null)")
+  fi
+  [ -n "$up" ] || up=origin
+
+  def=$(git -C "$repo" symbolic-ref --quiet --short "refs/remotes/$up/HEAD" 2>/dev/null)
+  def="${def#"$up"/}"
+  [ -n "$def" ] || def=master
+
+  # every branch currently checked out anywhere, including other worktrees
+  git -C "$repo" worktree list --porcelain 2>/dev/null \
+    | awk '/^branch /{print substr($2,12)}' | sort -u > "$TMP/checkedout"
+
+  # one bulk call per repo rather than one per branch
+  if [ -z "$slug" ] || ! gh pr list --repo "$slug" --state all --limit 1000 --author "@me" \
+        --json headRefName,state --jq '.[] | "\(.headRefName)\t\(.state)"' > "$TMP/prs" 2>/dev/null; then
+    : > "$TMP/prs"
+    echo "## $name   default=$def  (no PR data; the commits-on-no-remote test alone decides)"
+  else
+    echo "## $name   default=$def  upstream=$slug  fork=${fork:-none}"
+  fi
+
+  del=(); keep_open=0; keep_co=0; risk=()
+
+  while IFS= read -r b; do
+    [ "$b" = "$def" ] && continue
+    if grep -qx "$b" "$TMP/checkedout"; then keep_co=$((keep_co + 1)); continue; fi
+
+    state=$(awk -F'\t' -v k="$b" '$1==k{print $2; exit}' "$TMP/prs")
+    case "$state" in
+      OPEN) keep_open=$((keep_open + 1)); continue ;;
+      MERGED|CLOSED) del+=("$b"); continue ;;
+    esac
+
+    u=$(git -C "$repo" log --oneline "$b" --not --remotes 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$u" = "0" ]; then del+=("$b"); else risk+=("$b ($u local-only commits)"); fi
+  done < <(git -C "$repo" for-each-ref --format='%(refname:short)' refs/heads)
+
+  printf '   delete %d, keep %d open / %d checked out / %d local-only\n' \
+    "${#del[@]}" "$keep_open" "$keep_co" "${#risk[@]}"
+  for r in "${risk[@]:-}"; do [ -n "$r" ] && echo "      KEEP  $r"; done
+
+  tot_del=$((tot_del + ${#del[@]}))
+  tot_keep=$((tot_keep + keep_open + keep_co))
+  tot_risk=$((tot_risk + ${#risk[@]}))
+
+  if [ "$APPLY" = "1" ] && [ ${#del[@]} -gt 0 ]; then
+    for b in "${del[@]}"; do
+      git -C "$repo" branch -D "$b" >/dev/null 2>&1 || echo "      refused  $b"
+    done
+    if [ "$REMOTE" = "1" ] && [ -n "$fork" ]; then
+      printf '%s\n' "${del[@]}" | xargs -n 50 git -C "$repo" push "$fork" --delete >/dev/null 2>&1 \
+        || echo "      some fork deletes failed in $name"
+    fi
+  fi
+done
+
+echo
+printf 'total: %d deletable, %d kept (open or checked out), %d kept (local-only work)\n' \
+  "$tot_del" "$tot_keep" "$tot_risk"
+[ "$APPLY" = "0" ] && echo "dry run. Re-run with --apply."
+exit 0

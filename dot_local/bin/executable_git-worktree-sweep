@@ -1,0 +1,133 @@
+#!/bin/bash
+# Sweep stale git worktrees across every repo under the given roots.
+#
+#   ./git-worktree-sweep.sh                    dry run, 14-day cutoff
+#   ./git-worktree-sweep.sh --days 30          dry run, 30-day cutoff
+#   ./git-worktree-sweep.sh --apply            remove them
+#   ./git-worktree-sweep.sh --apply --days 60
+#   ./git-worktree-sweep.sh --root ~/src
+#
+# Roots default to whichever of ~/Code ~/src ~/Projects ~/dev ~/git exist, or
+# set GIT_SWEEP_ROOTS to a colon-separated list.
+#
+# Never touches a worktree that has uncommitted changes, holds commits that exist
+# on no remote, is a main checkout, or contains the directory you are standing in.
+# Removal goes through `git worktree remove`, so git applies its own refusal a
+# second time if anything changed between the scan and the delete. Branches are
+# left in place; `git branch -d` them separately once you are happy.
+
+set -uo pipefail
+
+ROOTS=()
+DAYS=14
+APPLY=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --apply) APPLY=1; shift ;;
+    --days)  DAYS="$2"; shift 2 ;;
+    --root)  ROOTS+=("$2"); shift 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+# Roots: --root wins, else $GIT_SWEEP_ROOTS (colon-separated), else whichever of
+# the usual suspects exist.
+if [ ${#ROOTS[@]} -eq 0 ]; then
+  if [ -n "${GIT_SWEEP_ROOTS:-}" ]; then
+    IFS=: read -r -a ROOTS <<<"$GIT_SWEEP_ROOTS"
+  else
+    for d in "$HOME/Code" "$HOME/src" "$HOME/Projects" "$HOME/dev" "$HOME/git"; do
+      [ -d "$d" ] && ROOTS+=("$d")
+    done
+  fi
+fi
+[ ${#ROOTS[@]} -gt 0 ] || { echo "no repo roots found; pass --root or set GIT_SWEEP_ROOTS" >&2; exit 1; }
+
+CUTOFF=$(date -u -v-"${DAYS}"d +%s 2>/dev/null || date -u -d "${DAYS} days ago" +%s)
+HERE=$(pwd -P)
+
+del_n=0
+del_kb=0
+DELETE=()
+SKIP=()
+
+for root in "${ROOTS[@]}"; do
+  for repo in "$root"/*; do
+    [ -d "$repo/.git" ] || continue
+    main=$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null) || continue
+
+    while IFS=$'\t' read -r wt br; do
+      [ -n "$wt" ] || continue
+      [ "$wt" = "$main" ] && continue
+      [ -d "$wt/.git" ] && continue
+      case "$HERE" in "$wt"|"$wt"/*) SKIP+=("CURRENT-DIR   $wt"); continue ;; esac
+      [ -d "$wt" ] || continue
+
+      dirty=$(git -C "$wt" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+      if [ "$dirty" != "0" ]; then SKIP+=("DIRTY $dirty files   $wt"); continue; fi
+
+      uniq=$(git -C "$wt" log --oneline HEAD --not --remotes 2>/dev/null | wc -l | tr -d ' ')
+      if [ "$uniq" != "0" ]; then SKIP+=("UNPUSHED $uniq commits   $wt  [$br]"); continue; fi
+
+      ts=$(git -C "$wt" log -1 --format=%ct HEAD 2>/dev/null || echo 0)
+      kb=$(du -sk "$wt" 2>/dev/null | cut -f1)
+      kb=${kb:-0}
+      if [ "$ts" -gt "$CUTOFF" ]; then SKIP+=("RECENT        $wt"); continue; fi
+
+      DELETE+=("$repo"$'\t'"$wt"$'\t'"$kb")
+      del_n=$((del_n + 1))
+      del_kb=$((del_kb + kb))
+    done < <(git -C "$repo" worktree list --porcelain 2>/dev/null \
+               | awk '/^worktree /{p=$2} /^branch /{print p"\t"substr($2,12)} /^detached/{print p"\tDETACHED"}')
+  done
+done
+
+echo
+echo "--- keeping ---"
+if [ ${#SKIP[@]} -gt 0 ]; then printf '%s\n' "${SKIP[@]}" | sort | sed 's/^/  /'; else echo "  (nothing)"; fi
+
+printf '\n%d stale worktrees, %s GB\n' "$del_n" "$(awk -v k="$del_kb" 'BEGIN{printf "%.1f", k/1024/1024}')"
+
+if [ "$APPLY" = "0" ]; then
+  echo
+  echo "--- would remove (dry run) ---"
+  if [ ${#DELETE[@]} -gt 0 ]; then
+    printf '%s\n' "${DELETE[@]}" | awk -F'\t' '{printf "  %7.1f MB  %s\n", $3/1024, $2}'
+  fi
+  echo
+  echo "Re-run with --apply to remove them."
+  exit 0
+fi
+
+fail=0
+if [ ${#DELETE[@]} -gt 0 ]; then
+  for row in "${DELETE[@]}"; do
+    IFS=$'\t' read -r repo wt kb <<<"$row"
+    if git -C "$repo" worktree remove "$wt" 2>/dev/null; then
+      echo "removed  $wt"
+      continue
+    fi
+
+    # `git worktree remove` refuses outright on any worktree holding submodules,
+    # clean or not, so fall back to rm -rf after re-checking state at this moment
+    # rather than trusting the scan from a few minutes ago.
+    d=$(git -C "$wt" status --porcelain --ignore-submodules=none 2>/dev/null | wc -l | tr -d ' ')
+    u=$(git -C "$wt" log --oneline HEAD --not --remotes 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$d" = "0" ] && [ "$u" = "0" ] && rm -rf "$wt"; then
+      echo "removed  $wt  (rm, submodules)"
+    else
+      echo "REFUSED  $wt   dirty=$d unpushed=$u, inspect by hand"
+      fail=$((fail + 1))
+    fi
+  done
+fi
+
+for root in "${ROOTS[@]}"; do
+  for repo in "$root"/*; do
+    [ -d "$repo/.git" ] || continue
+    git -C "$repo" worktree prune 2>/dev/null
+  done
+done
+
+printf '\ndone. %d removed, %d refused. Branches were left in place.\n' "$((del_n - fail))" "$fail"

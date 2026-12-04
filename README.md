@@ -71,13 +71,13 @@ decrypt never runs there.
 **`private_` is not secret.** It means `chmod 600` on the applied file. `private_dot_ssh/config`
 is committed in full and this repo is public.
 
-**chezmoi and herdr both write `.claude/settings.json`.** herdr owns
-`~/.claude/hooks/herdr-agent-state.sh` and registers it in the settings file; chezmoi owns
-the settings file itself. They agree today, because the `hooks` block here reproduces what
-herdr registers, gated on that script existing rather than on `isWork` so a personal
-machine running herdr keeps it too. If herdr changes its registration in a future
-integration version, chezmoi will revert it on the next apply. The fix then is to copy
-herdr's new block into `dot_claude/settings.json.tmpl`, not to stop managing the file.
+**A tool that writes `.claude/settings.json` will fight chezmoi.** chezmoi owns that file,
+so anything a tool registers there is reverted on the next apply. The pattern that worked
+for herdr, removed 2026-12-04, was to reproduce the tool's block in
+`dot_claude/settings.json.tmpl` gated on `stat` of the script it installs, rather than on
+`isWork`. That way a personal machine running the tool keeps the registration, and removing
+the tool removes the block with no template edit. Copy the tool's block in; do not stop
+managing the file.
 
 **Editing a `run_once_` script makes it run again.** They are keyed on the SHA256 of their
 contents, so any change re-runs them on the next apply. That is cheap by design: `brew

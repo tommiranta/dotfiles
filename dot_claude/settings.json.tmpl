@@ -1,21 +1,15 @@
 {{/*
-  Two independent gates, neither of them isWork.
-
-  hooks: herdr installs and owns ~/.claude/hooks/herdr-agent-state.sh and says
-  so in the file's own header, so chezmoi must not manage that script. It can
-  only register it. herdr is in the common package list, so this is gated on
-  the script being there rather than on the machine being a work one. Were it
-  gated on isWork, a personal machine running herdr would have its hook
-  registration stripped on every apply.
-
   autoMode names production buckets, internal hosts and paths to secrets, so it
   is committed encrypted (.chezmoitemplates/claude-automode.json.asc). On a
   fresh machine gpg arrives with run_once_before_30 and the private key is
   imported by hand after that, so an early apply has neither. Leave autoMode
   out rather than fail; the next apply picks it up. `sh -c` is used so a missing
   key exits 0 and `output` does not abort the template.
+
+  The herdr SessionStart hook registration was removed on 2026-12-04 along with
+  herdr itself. It was gated on the hook script existing rather than on isWork,
+  which is the pattern to copy if another tool ever installs its own hook here.
 */ -}}
-{{- $hasHerdrHook := stat (joinPath .chezmoi.homeDir ".claude" "hooks" "herdr-agent-state.sh") -}}
 {{- $canDecrypt := false -}}
 {{- if and .isWork (lookPath "gpg") -}}
 {{-   $canDecrypt = eq (output "sh" "-c" "gpg --list-secret-keys CAE316A66BC962AF >/dev/null 2>&1 && printf yes || printf no") "yes" -}}
@@ -270,22 +264,6 @@
   },
   "skipAutoPermissionPrompt": true,
   "tui": "fullscreen"
-{{- if $hasHerdrHook }},
-  "hooks": {
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "command": "bash '/Users/tranta/.claude/hooks/herdr-agent-state.sh' session",
-            "timeout": 10,
-            "type": "command"
-          }
-        ],
-        "matcher": "^(startup|resume|clear|compact|fork)$"
-      }
-    ]
-  }
-{{- end }}
 {{- if .isWork }},
   "enabledPlugins": {
     "data-engineering-team@agent-plugins": true,
